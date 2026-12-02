@@ -7,16 +7,26 @@ local jecs = require(script.Parent.Parent.jecs)
 function query_first<T...>(query: jecs.Query<T...>, predicator: ((jecs.Entity, T...) -> boolean)?): (jecs.Entity, T...)
 	local iterator = query:iter()
 	if predicator then
-		while true do
-			local values = { iterator() }
-			if not values[1] then
-				break
+		local found: any
+
+		local function check(entity: any, ...): boolean
+			if entity == nil then
+				return true
 			end
-			if predicator(unpack(values)) then
-				return unpack(values) :: any
+			if predicator(entity, ...) then
+				found = table.pack(entity, ...)
+				return true
 			end
+			return false
 		end
-		return nil :: any
+
+		repeat
+		until check(iterator())
+
+		if not found then
+			return nil :: any
+		end
+		return table.unpack(found, 1, found.n)
 	else
 		return iterator()
 	end

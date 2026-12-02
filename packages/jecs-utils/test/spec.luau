@@ -360,7 +360,7 @@ test("queries/random-with-a-tag", function()
 	eq(entity == e and tag == nil and a == 1, true)
 end)
 
-known("bug/first-with-a-predicate-returns-the-values", "upstream bug: a type cast cuts the results to the entity", function()
+test("bug/first-with-a-predicate-returns-the-values", function()
 	local world, ids = world_with(1)
 	local e = world:entity()
 	world:set(e, ids.A, 1)
@@ -370,7 +370,7 @@ known("bug/first-with-a-predicate-returns-the-values", "upstream bug: a type cas
 	end) }, { e, 1, 2 })
 end)
 
-known("bug/first-with-a-missing-value", "upstream bug: values after a nil are cut off", function()
+test("bug/first-with-a-missing-value", function()
 	local world, ids = world_with(1)
 	local e = world:entity()
 	world:set(e, ids.A, 1)

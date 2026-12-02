@@ -1,7 +1,7 @@
 {
-	"passed": 19,
+	"passed": 21,
 	"failed": 0,
-	"known_failures": 4,
+	"known_failures": 2,
 	"tests": [
 		{"id": "queries/count-entities-first", "status": "pass"},
 		{"id": "queries/random", "status": "pass"},
@@ -22,8 +22,8 @@
 		{"id": "bug/disconnect-keeps-the-others", "status": "pass"},
 		{"id": "bug/random-with-many-components", "status": "known_failure", "note": "upstream bug: from the ninth component on it returns columns"},
 		{"id": "queries/random-with-a-tag", "status": "pass"},
-		{"id": "bug/first-with-a-predicate-returns-the-values", "status": "known_failure", "note": "upstream bug: a type cast cuts the results to the entity"},
-		{"id": "bug/first-with-a-missing-value", "status": "known_failure", "note": "upstream bug: values after a nil are cut off"},
+		{"id": "bug/first-with-a-predicate-returns-the-values", "status": "pass"},
+		{"id": "bug/first-with-a-missing-value", "status": "pass"},
 		{"id": "bug/collect-nil-arguments-and-subscribe", "status": "known_failure", "note": "upstream bug: nil cuts the rest off, subscribe is in the types but ignored"},
 		{"id": "monitor/query-without-ids", "status": "pass"}
 	]
