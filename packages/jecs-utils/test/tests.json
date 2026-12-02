@@ -1,7 +1,7 @@
 {
-	"passed": 22,
+	"passed": 23,
 	"failed": 0,
-	"known_failures": 1,
+	"known_failures": 0,
 	"tests": [
 		{"id": "queries/count-entities-first", "status": "pass"},
 		{"id": "queries/random", "status": "pass"},
@@ -24,7 +24,7 @@
 		{"id": "queries/random-with-a-tag", "status": "pass"},
 		{"id": "bug/first-with-a-predicate-returns-the-values", "status": "pass"},
 		{"id": "bug/first-with-a-missing-value", "status": "pass"},
-		{"id": "bug/collect-nil-arguments-and-subscribe", "status": "known_failure", "note": "upstream bug: nil cuts the rest off, subscribe is in the types but ignored"},
+		{"id": "bug/collect-nil-arguments-and-subscribe", "status": "pass"},
 		{"id": "monitor/query-without-ids", "status": "pass"}
 	]
 }

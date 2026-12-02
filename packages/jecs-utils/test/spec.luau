@@ -385,7 +385,7 @@ test("bug/first-with-a-missing-value", function()
 	eq(entity == e and t == nil and t2 == nil and b == 2, true)
 end)
 
-known("bug/collect-nil-arguments-and-subscribe", "upstream bug: nil cuts the rest off, subscribe is in the types but ignored", function()
+test("bug/collect-nil-arguments-and-subscribe", function()
 	local signal = H.signal()
 	local events = utils.collect(signal)
 	H.fire(signal, nil, nil, nil, 4)

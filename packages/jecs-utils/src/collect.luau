@@ -33,48 +33,47 @@ local function collect<T...>(
 	event: Callback<T...> | Signal<T...> | SignalLower<T...> | SignalOn<T...> | Subscribe<T...> | RBXScriptSignal<T...>
 )
 	local storage = {}
-	local mt = {}
+	local first, last = 1, 0
+
+	local function store(...)
+		last += 1
+		storage[last] = table.pack(...)
+	end
 
 	local iter = function()
-		local n = #storage
+		local n = last - first + 1
 		return function()
 			if n <= 0 then
 				return nil
 			end
 
+			local arguments = storage[first]
+			storage[first] = nil
+			first += 1
+
 			n -= 1
-			return n + 1, unpack(table.remove(storage, 1) :: any)
+			return n + 1, table.unpack(arguments, 1, arguments.n)
 		end
 	end
-
-	mt.__iter = iter
 
 	local disconnect
 
 	if type(event) == "function" then
-		disconnect = event(function(...)
-			table.insert(storage, { ... })
-		end)
+		disconnect = event(store)
 	elseif type(event) == "table" then
 		local event_any = event :: any
 
 		if event_any.Connect then
-			disconnect = event_any:Connect(function(...)
-				table.insert(storage, { ... })
-			end)
+			disconnect = event_any:Connect(store)
 		elseif event_any.connect then
-			disconnect = event_any:connect(function(...)
-				table.insert(storage, { ... })
-			end)
+			disconnect = event_any:connect(store)
 		elseif event_any.on then
-			disconnect = event_any:on(function(...)
-				table.insert(storage, { ... })
-			end)
+			disconnect = event_any:on(store)
+		elseif event_any.subscribe then
+			disconnect = event_any:subscribe(store)
 		end
 	elseif typeof(event) == "RBXScriptSignal" then
-		disconnect = event:Connect(function(...)
-			table.insert(storage, { ... })
-		end)
+		disconnect = event:Connect(store)
 	end
 
 	local function disconnect_fn()
