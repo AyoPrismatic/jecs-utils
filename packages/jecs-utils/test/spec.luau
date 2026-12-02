@@ -210,10 +210,7 @@ local QUERIES = {
 	end },
 }
 for _, case in QUERIES do
-	local define = if case[1] == "A" then test else function(id, fn)
-		known(id, "upstream bug: clear and delete call the remove hooks one by one, before the entity moves", fn)
-	end
-	define(`monitor/fuzz-{case[1]}`, function()
+	test(`monitor/fuzz-{case[1]}`, function()
 		for seed = 1, 8 do
 			local world, ids, rand = world_with(seed)
 			local query = case[2](world, ids)
@@ -331,7 +328,7 @@ end)
 
 -- Bugs -------------------------------------------------------------------------------------------
 
-known("bug/disconnect-keeps-the-others", "upstream bug: the delete observer is searched in the create list", function()
+test("bug/disconnect-keeps-the-others", function()
 	local world, ids = world_with(1)
 	local observable = world.observable
 	local first = utils.monitor(world:query(ids.A))

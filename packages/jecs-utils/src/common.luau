@@ -45,9 +45,16 @@ function common.observe_archetypes(
 	table.insert(query_cache_on_create, observer_for_create)
 	table.insert(query_cache_on_delete, observer_for_delete)
 
+	local function remove(list: { any }, observer: any)
+		local index = table.find(list, observer)
+		if index then
+			table.remove(list, index)
+		end
+	end
+
 	local function disconnect()
-		table.remove(query_cache_on_create, table.find(query_cache_on_create, observer_for_create))
-		table.remove(query_cache_on_delete, table.find(query_cache_on_create, observer_for_delete))
+		remove(query_cache_on_create, observer_for_create)
+		remove(query_cache_on_delete, observer_for_delete)
 	end
 
 	return disconnect

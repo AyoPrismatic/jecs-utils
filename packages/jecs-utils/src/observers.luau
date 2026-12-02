@@ -42,6 +42,62 @@ local function get_matching_archetypes(world: jecs.World, query: jecs.Query<...a
 	return archetypes, disconnect
 end
 
+--- Tells if an entity enters or leaves the archetypes, from the hooks of the terms.
+--- world:clear() and world:delete() call the remove hooks of all components one after the other, and only
+--- move the entity afterwards. Until then its archetype still says that it has the removed components.
+local function transitions(world: jecs.World, archetypes: { [any]: true })
+	-- the entity whose remove hooks ran last, its archetype then, and the one without the removed components
+	local leaving: jecs.Entity?
+	local leaving_src: jecs.Archetype?
+	local leaving_dst: jecs.Archetype?
+
+	-- the last add: a bulk insert calls the hook of every component with the same two archetypes
+	local added: jecs.Entity?
+	local added_src: jecs.Archetype?
+	local added_dst: jecs.Archetype?
+
+	local function on_added(entity: jecs.Entity, src: jecs.Archetype): (boolean, boolean)
+		leaving = nil
+
+		local r = jecs.record(world, entity)
+		local dst = r and r.archetype
+		if not dst then
+			return false, false
+		end
+
+		if added == entity and added_src == src and added_dst == dst then
+			return false, false
+		end
+		added, added_src, added_dst = entity, src, dst
+
+		return archetypes[src.id] == true, archetypes[dst.id] == true
+	end
+
+	local function on_removed(entity: jecs.Entity, id: jecs.Id<any>, deleting: boolean?): (boolean, boolean)
+		added = nil
+
+		local r = jecs.record(world, entity)
+		local src = r and r.archetype
+		if not src then
+			return true, false
+		end
+
+		if leaving ~= entity or leaving_src ~= src then
+			leaving, leaving_src, leaving_dst = entity, src, src
+		end
+
+		local before = leaving_dst :: jecs.Archetype
+		local after = if deleting then world.ROOT_ARCHETYPE else jecs.archetype_traverse_remove(world, id, before)
+		leaving_dst = after
+
+		-- a deleted entity is nowhere, also if a query matches the root archetype
+		return archetypes[before.id] == true and (not deleting or before ~= world.ROOT_ARCHETYPE),
+			not deleting and archetypes[after.id] == true
+	end
+
+	return on_added, on_removed
+end
+
 local function observers_new<T...>(query: Query<T...>, callback: (jecs.Entity, boolean?) -> ()): Observer<T...>
 	local world = (query :: Query<T...> & { world: World }).world
 	callback = callback
@@ -106,36 +162,17 @@ local function observers_new<T...>(query: Query<T...>, callback: (jecs.Entity, b
 
 	local without: { jecs.Id<any> } = (query :: QueryInner).filter_without
 	if without then
-		for _, term in without do
-			if jecs.IS_PAIR(term) then
-				local rel = jecs.ECS_PAIR_FIRST(term)
+		local _, on_removed = transitions(world, archetypes)
 
-				local onremoved = world:removed(rel, function(entity, id, deleting)
-					local r = jecs.record(world, entity)
-					local archetype = r.archetype
-					local dst = if deleting
-						then world.ROOT_ARCHETYPE
-						else jecs.archetype_traverse_remove(world, id, archetype)
-
-					if archetypes[dst.id] and not archetypes[archetype.id] then
-						callback(entity, deleting)
-					end
-				end)
-				table.insert(cleanup, onremoved)
-			else
-				local onremoved = world:removed(term, function(entity, id, deleting)
-					local r = jecs.record(world, entity)
-					local archetype = r.archetype
-
-					local dst = if deleting
-						then world.ROOT_ARCHETYPE
-						else jecs.archetype_traverse_remove(world, id, archetype)
-					if archetypes[dst.id] then
-						callback(entity, deleting)
-					end
-				end)
-				table.insert(cleanup, onremoved)
+		local function removed(entity, id, deleting)
+			local was, is = on_removed(entity, id, deleting)
+			if is and not was then
+				callback(entity, deleting)
 			end
+		end
+
+		for _, term in without do
+			table.insert(cleanup, world:removed(if jecs.IS_PAIR(term) then jecs.ECS_PAIR_FIRST(term) else term, removed))
 		end
 	end
 
@@ -162,145 +199,48 @@ local function monitors_new<T...>(query: Query<T...>): Monitor<T...>
 	local callback_added: ((jecs.Entity, boolean?) -> ())?
 	local callback_removed: ((jecs.Entity, boolean?) -> ())?
 
-	local function archetype_changed<a>(entity: jecs.Entity, src: jecs.Archetype, dst: jecs.Archetype, deleting: boolean?)
-		if archetypes[dst.id] then
-			if not archetypes[src.id] then
-				if callback_added then
-					callback_added(entity, deleting)
-				end
-			end
-		else
-			if archetypes[src.id] then
-				if callback_removed then
-					callback_removed(entity, deleting)
-				end
-			end
+	local on_added, on_removed = transitions(world, archetypes)
+
+	local function report(entity: jecs.Entity, was: boolean, is: boolean, deleting: boolean?)
+		if was == is then
+			return
 		end
+		local callback = if is then callback_added else callback_removed
+		if callback then
+			callback(entity, deleting)
+		end
+	end
+
+	local function added(entity, _, _, src)
+		local was, is = on_added(entity, src)
+		report(entity, was, is)
+	end
+
+	local function removed(entity, id, deleting)
+		local was, is = on_removed(entity, id, deleting)
+		report(entity, was, is, deleting)
 	end
 
 	local cleanup = {}
+	local connected = {}
 
-	for _, term in terms do
-		if jecs.IS_PAIR(term) then
-			local rel = jecs.ECS_PAIR_FIRST(term)
-
-			local onadded = world:added(rel, function(entity, id, _, src)
-				if callback_added == nil then
-					return
-				end
-				local r = jecs.record(world, entity :: any)
-
-				local dst = r and r.archetype
-
-				if dst then
-					archetype_changed(entity, src, dst)
-				end
-			end)
-			local onremoved = world:removed(rel, function(entity, id, deleting)
-				if callback_removed == nil then
-					return
-				end
-				local r = jecs.record(world, entity)
-				local src = r and r.archetype
-				local dst = if deleting
-					then world.ROOT_ARCHETYPE
-					else src and jecs.archetype_traverse_remove(world, id, src)
-
-				if src then
-					archetype_changed(entity, src, dst, deleting)
-				else
-					callback_removed(entity, deleting)
-				end
-			end)
-			table.insert(cleanup, onadded)
-			table.insert(cleanup, onremoved)
-		else
-			local onadded = world:added(term, function(entity, id, _, src)
-				if callback_added == nil then
-					return
-				end
-				local r = jecs.record(world, entity)
-				local dst = r and r.archetype
-
-				if dst then
-					archetype_changed(entity, src, dst)
-				end
-			end)
-			local onremoved = world:removed(term, function(entity, id, deleting)
-				if callback_removed == nil then
-					return
-				end
-				local r = jecs.record(world, entity)
-				local archetype = r and r.archetype
-
-				if not archetype or archetypes[archetype.id] then
-					callback_removed(entity, deleting)
-				end
-			end)
-			table.insert(cleanup, onadded)
-			table.insert(cleanup, onremoved)
+	local function connect(terms: { jecs.Id<any> })
+		for _, term in terms do
+			local component = if jecs.IS_PAIR(term) then jecs.ECS_PAIR_FIRST(term) else term
+			if connected[component] then
+				continue
+			end
+			connected[component] = true
+			table.insert(cleanup, world:added(component, added))
+			table.insert(cleanup, world:removed(component, removed))
 		end
 	end
 
+	connect(terms)
+
 	local without: { jecs.Id<any> } = (query :: QueryInner).filter_without
 	if without then
-		for _, term in without do
-			if jecs.IS_PAIR(term) then
-				local rel = jecs.ECS_PAIR_FIRST(term)
-
-				local onadded = world:added(rel, function(entity, id, _, src)
-					if callback_removed == nil then
-						return
-					end
-					local r = jecs.record(world, entity)
-					local dst = r.archetype
-
-					if dst then
-						archetype_changed(entity, src, dst)
-					end
-				end)
-				local onremoved = world:removed(rel, function(entity, id, deleting)
-					if callback_added == nil then
-						return
-					end
-					local r = jecs.record(world, entity)
-					local src = r.archetype
-					local dst = if deleting
-						then world.ROOT_ARCHETYPE
-						else src and jecs.archetype_traverse_remove(world, id, src)
-					if dst then
-						archetype_changed(entity, src, dst, deleting)
-					end
-				end)
-				table.insert(cleanup, onadded)
-				table.insert(cleanup, onremoved)
-			else
-				local onadded = world:added(term, function(entity, id, _, src)
-					if callback_removed == nil then
-						return
-					end
-
-					if archetypes[src.id] then
-						callback_removed(entity)
-					end
-				end)
-				local onremoved = world:removed(term, function(entity, id, deleting)
-					if callback_added == nil then
-						return
-					end
-					local r = jecs.record(world, entity)
-					local src = r.archetype
-					local dst = if deleting
-						then world.ROOT_ARCHETYPE
-						else src and jecs.archetype_traverse_remove(world, id, src)
-					if dst then
-						archetype_changed(entity, src, dst, deleting)
-					end
-				end)
-				table.insert(cleanup, onadded)
-				table.insert(cleanup, onremoved)
-			end
-		end
+		connect(without)
 	end
 
 	local function disconnect()
