@@ -1,0 +1,121 @@
+--!nocheck
+-- A/B bench, medians: BASE=<directory with another copy of src> vs src. From packages/jecs-utils:
+-- `BASE=<dir> lune run test/benches/review_bench [case filter]`.
+
+local process = require("@lune/process")
+local H = require("../harness")
+local function load(dir)
+	local packages = H.tree("Packages", "Packages")
+	return { utils = H.require(H.tree(dir, "jecs-utils", packages)), jecs = H.require(packages.jecs) }
+end
+local base, now = load(process.env.BASE or "src"), load("src")
+
+local function world_with(impl, n)
+	local world = impl.jecs.world()
+	local A, B, T = world:component(), world:component(), world:entity()
+	local entities = {}
+	for i = 1, n do
+		local e = world:entity()
+		world:set(e, A, i)
+		world:set(e, B, i)
+		entities[i] = e
+	end
+	return { world = world, A = A, B = B, T = T, entities = entities }
+end
+local function none() end
+
+H.bench(base, now, {
+	{
+		"monitor with a tag: add and remove x20000",
+		function(impl)
+			local w = world_with(impl, 1000)
+			w.monitor = impl.utils.monitor(w.world:query(w.A):with(w.T)).added(none).removed(none)
+			return w
+		end,
+		function(_, w)
+			for _ = 1, 10 do
+				for _, e in w.entities do
+					w.world:add(e, w.T)
+				end
+				for _, e in w.entities do
+					w.world:remove(e, w.T)
+				end
+			end
+		end,
+	},
+	{
+		"monitor without a tag: add and remove x20000",
+		function(impl)
+			local w = world_with(impl, 1000)
+			w.monitor = impl.utils.monitor(w.world:query(w.A):without(w.T)).added(none).removed(none)
+			return w
+		end,
+		function(_, w)
+			for _ = 1, 10 do
+				for _, e in w.entities do
+					w.world:add(e, w.T)
+				end
+				for _, e in w.entities do
+					w.world:remove(e, w.T)
+				end
+			end
+		end,
+	},
+	{
+		"query_changed: set x20000",
+		function(impl)
+			local w = world_with(impl, 1000)
+			w.changed = impl.utils.query_changed(w.world:query(w.A, w.B))
+			return w
+		end,
+		function(_, w)
+			for i = 1, 20 do
+				for _, e in w.entities do
+					w.world:set(e, w.A, i)
+				end
+				for _ in w.changed.iter() do
+				end
+			end
+		end,
+	},
+	{
+		"query_first with a predicate, 20000 entities",
+		function(impl)
+			return world_with(impl, 20000)
+		end,
+		function(impl, w)
+			impl.utils.query_first(w.world:query(w.A, w.B), function(_, a)
+				return a == -1
+			end)
+		end,
+	},
+	{
+		"collect 5000 events",
+		function(impl)
+			local fire
+			local events = impl.utils.collect(function(fn)
+				fire = fn
+			end)
+			return { fire = fire, events = events }
+		end,
+		function(_, state)
+			for i = 1, 5000 do
+				state.fire(i, "x")
+			end
+			for _ in state.events do
+			end
+		end,
+	},
+	{
+		"query_random x20000",
+		function(impl)
+			return world_with(impl, 1000)
+		end,
+		function(impl, w)
+			local query = w.world:query(w.A, w.B):cached()
+			for _ = 1, 20000 do
+				impl.utils.query_random(query)
+			end
+		end,
+	},
+}, 11)
