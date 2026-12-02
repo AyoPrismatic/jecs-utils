@@ -1,7 +1,7 @@
 {
-	"passed": 21,
+	"passed": 22,
 	"failed": 0,
-	"known_failures": 2,
+	"known_failures": 1,
 	"tests": [
 		{"id": "queries/count-entities-first", "status": "pass"},
 		{"id": "queries/random", "status": "pass"},
@@ -20,7 +20,7 @@
 		{"id": "observer/set-add-remove", "status": "pass"},
 		{"id": "query-changed-and-monitor", "status": "pass"},
 		{"id": "bug/disconnect-keeps-the-others", "status": "pass"},
-		{"id": "bug/random-with-many-components", "status": "known_failure", "note": "upstream bug: from the ninth component on it returns columns"},
+		{"id": "bug/random-with-many-components", "status": "pass"},
 		{"id": "queries/random-with-a-tag", "status": "pass"},
 		{"id": "bug/first-with-a-predicate-returns-the-values", "status": "pass"},
 		{"id": "bug/first-with-a-missing-value", "status": "pass"},

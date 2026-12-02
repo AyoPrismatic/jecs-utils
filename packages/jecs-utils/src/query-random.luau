@@ -122,7 +122,7 @@ function query_random<T...>(query: jecs.Query<T...>): (jecs.Entity, T...)
 		local output = {} :: { any }
 		local len = #ids
 		for i = 9, len do
-			output[i - 8] = columns_map[ids[i]]
+			output[i - 8] = columns_map[ids[i]][target_row]
 		end
 
 		return target,
@@ -134,7 +134,7 @@ function query_random<T...>(query: jecs.Query<T...>): (jecs.Entity, T...)
 			f[target_row],
 			g[target_row],
 			h[target_row],
-			unpack(output)
+			unpack(output, 1, len - 8)
 	end
 end
 

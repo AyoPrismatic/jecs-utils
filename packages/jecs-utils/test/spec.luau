@@ -341,7 +341,7 @@ test("bug/disconnect-keeps-the-others", function()
 	eq(#list, 0)
 end)
 
-known("bug/random-with-many-components", "upstream bug: from the ninth component on it returns columns", function()
+test("bug/random-with-many-components", function()
 	local world = jecs.world()
 	local ids, e = {}, world:entity()
 	for i = 1, 11 do
