@@ -18,7 +18,7 @@ type ConnectionLike =
 type CallbackFn<T extends Array<unknown>, R = void> = (...args: T) => R;
 
 type EventLike<T extends Array<unknown>> =
-	| CallbackFn<T, ConnectionLike | undefined | void>
+	| ((listener: CallbackFn<T>) => ConnectionLike | undefined | void)
 	| {
 			Connect(callback: CallbackFn<T>): ConnectionLike;
 	  }
@@ -27,6 +27,9 @@ type EventLike<T extends Array<unknown>> =
 	  }
 	| {
 			on(callback: CallbackFn<T>): ConnectionLike;
+	  }
+	| {
+			subscribe(callback: CallbackFn<T>): ConnectionLike;
 	  };
 
 /** Returns the first entity in the query.
@@ -37,7 +40,7 @@ type EventLike<T extends Array<unknown>> =
 export declare function query_first<T extends Id[]>(
 	query: Query<T>,
 	predicator?: (entity: Entity, ...components: InferComponents<T>) => boolean,
-): LuaTuple<[Entity, ...InferComponents<T>]>;
+): LuaTuple<[Entity, ...InferComponents<T>] | [undefined]>;
 
 /** Fast way to count the number of entities that match the query.
  * @param query: the query to count entities from
@@ -67,11 +70,14 @@ export function query_monitor(query: Query<Id[]>): {
 	disconnect: () => void;
 };
 
-export function query_random<T extends Id[]>(query: Query<T>): LuaTuple<[Entity, ...InferComponents<T>]>;
+export function query_random<T extends Id[]>(query: Query<T>): LuaTuple<[Entity, ...InferComponents<T>] | [undefined]>;
 
 export function collect<T extends Array<unknown>>(
 	event: EventLike<T>,
-): LuaTuple<[IterableFunction<LuaTuple<[number, ...T]>>, () => void]>;
+): {
+	iter: () => IterableFunction<LuaTuple<[number, ...T]>>;
+	disconnect: () => void;
+} & IterableFunction<LuaTuple<[number, ...T]>>;
 
 export function interval(time: number): () => boolean;
 
@@ -91,8 +97,8 @@ export interface Observer {
 
 export interface Monitor {
 	disconnect: () => void;
-	added: (callback: (entity: Entity) => void) => void;
-	removed: (callback: (entity: Entity) => void) => void;
+	added: (callback: (entity: Entity, deleting?: boolean) => void) => Monitor;
+	removed: (callback: (entity: Entity, deleting?: boolean) => void) => Monitor;
 }
 
 export function observer(query: Query<Id[]>, callback: (entity: Entity) => void): Observer;
