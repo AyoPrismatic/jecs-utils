@@ -11,29 +11,33 @@ local set_world = (nil :: any) :: jecs.World
 --- @param initer: function to initialize the entity, this only gets called if the key doesn't reference an entity
 --- @return Entity: the entity referenced by the key or a new entity
 local function ref(key: any, initer: ((entity: jecs.Entity) -> ())?): jecs.Entity
-	if key == nil then
-		local entity = set_world:entity()
-		if initer then
-			initer(entity)
+	-- the initializer can change the world
+	local owner, keys = set_world, refs
+
+	if key ~= nil then
+		local found = keys[key]
+		if found and owner:contains(found) then
+			return found
 		end
-		return entity
 	end
 
-	local entity = refs[key]
-	if not entity or not set_world:contains(entity) then
-		entity = set_world:entity()
+	local entity = owner:entity()
+	if key ~= nil then
 		-- first, the initializer can ask for the key too
-		refs[key] = entity
+		keys[key] = entity
+	end
 
-		if initer then
-			local ok, err = pcall(initer, entity)
-			if not ok then
-				if refs[key] == entity then
-					refs[key] = nil
-				end
-				set_world:delete(entity)
-				error(err, 0)
+	if initer then
+		local ok, err = pcall(initer, entity)
+		if not ok then
+			if key ~= nil and keys[key] == entity then
+				keys[key] = nil
 			end
+			if owner:contains(entity) then
+				-- a hook that throws here must not hide the first error
+				pcall(owner.delete, owner, entity)
+			end
+			error(err, 0)
 		end
 	end
 
@@ -54,7 +58,8 @@ local function find(key: any): jecs.Entity?
 	end
 	local entity = refs[key]
 
-	if not entity or (set_world and not set_world:contains(entity)) then
+	if entity and set_world and not set_world:contains(entity) then
+		refs[key] = nil
 		return nil
 	end
 

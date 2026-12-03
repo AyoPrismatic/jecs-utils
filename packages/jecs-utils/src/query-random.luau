@@ -3,7 +3,7 @@ local jecs = require(script.Parent.Parent.jecs)
 --- Fast way to get a random entity from the query. This also returns its component values.
 --- @param query: the query to get a random entity from
 --- @return entity, T... : the random entity and its component values
-function query_random<T...>(query: jecs.Query<T...>): (jecs.Entity, T...)
+function query_random<T...>(query: jecs.Query<T...>): (jecs.Entity?, T...)
 	local size = 0
 
 	local archetypes = query:archetypes()

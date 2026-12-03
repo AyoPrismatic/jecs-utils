@@ -6,14 +6,38 @@ local is_a = {
 }
 
 function is_a.world(world: jecs.World)
-	is_a.is_a = world:entity()
+	local relation = world:entity()
+	is_a.is_a = relation
+
+	-- if `goal` is `from` or one of its bases
+	local function reaches(from: jecs.Entity, goal: jecs.Entity, seen: { [jecs.Entity]: true }): boolean
+		if from == goal then
+			return true
+		end
+		seen[from] = true
+
+		local index = 0
+		local base = world:target(from, relation, index)
+		while base do
+			if not seen[base] and reaches(base, goal, seen) then
+				return true
+			end
+			index += 1
+			base = world:target(from, relation, index)
+		end
+		return false
+	end
 
 	-- what to disconnect when a rule is removed, by component and pair
 	local rules: { [jecs.Entity]: { [any]: { () -> () } } } = {}
 
-	world:added(is_a.is_a, function(component, id)
+	world:added(relation, function(component, id)
 		local second = jecs.pair_second(world, id)
-		assert(second ~= component, "circular isA inheritance")
+		if reaches(second, component, {}) then
+			-- the rule is there already, a cycle would copy without end
+			world:remove(component, id)
+			error("circular isA inheritance")
+		end
 
 		local is_tag = jecs.is_tag(world, second)
 
@@ -29,8 +53,9 @@ function is_a.world(world: jecs.World)
 
 		local connections = {
 			world:added(component, copy),
-			world:removed(component, function(entity, removed)
-				if removed == component then
+			world:removed(component, function(entity, removed, deleting)
+				-- a deleted entity loses the base anyway, removing it here would report that twice
+				if removed == component and not deleting then
 					world:remove(entity, second)
 				end
 			end),
@@ -44,13 +69,16 @@ function is_a.world(world: jecs.World)
 		rules[component][id] = connections
 	end)
 
-	world:removed(is_a.is_a, function(component, id)
+	world:removed(relation, function(component, id)
 		local connections = rules[component] and rules[component][id]
 		if not connections then
 			return
 		end
 
 		rules[component][id] = nil
+		if next(rules[component]) == nil then
+			rules[component] = nil
+		end
 		for _, disconnect in connections do
 			disconnect()
 		end

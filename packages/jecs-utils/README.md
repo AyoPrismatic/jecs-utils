@@ -12,3 +12,11 @@
 
 Utilities for [jecs](https://github.com/Ukendio/jecs): `query_first`, `query_count`, `query_entities`, `query_random`, `query_changed`,
 `query_monitor`, `observer`, `monitor`, `collect`, `interval`, `ref` and `is_a`.
+
+## Good to know
+
+- Queries without `:cached()` keep the archetypes of their first use. Make a new one for each read, or cache it.
+- Monitors and observers watch the filters that the query had when they were made. To change them, disconnect and make
+  new ones.
+- `jecs.bulk_remove` raises on an entity if it removes a component that has an `is_a` rule and the entity still has the
+  base. Use `world:remove` for those. `world:clear` can report the removal of a base twice.

@@ -730,4 +730,301 @@ test("bug/is-a-rules", function()
 	eq(one:get(e, base), 7)
 end)
 
+-- From the second GPT 6.2 Sol review ----------------------------------------------------------------
+
+test("bug/is-a-cycles", function()
+	local world = jecs.world()
+	utils.world(world)
+	local is_a = utils.is_a
+	local A, B, C = world:component(), world:component(), world:component()
+	world:add(A, pair(is_a, B))
+	world:add(B, pair(is_a, C))
+	throws(function()
+		world:add(C, pair(is_a, A))
+	end, "circular")
+	eq(world:has(C, pair(is_a, A)), false)
+	throws(function()
+		world:add(A, pair(is_a, A))
+	end, "circular")
+	local e = world:entity()
+	world:set(e, A, 1)
+	deepEq({ world:get(e, B), world:get(e, C) }, { 1, 1 })
+	-- two paths to one base are no cycle
+	local D = world:component()
+	world:add(A, pair(is_a, D))
+	world:add(D, pair(is_a, C))
+end)
+
+test("bug/is-a-delete-removes-the-base-once", function()
+	for _, base_first in { true, false } do
+		local world = jecs.world()
+		utils.world(world)
+		local first, second = world:component(), world:component()
+		local base, derived = if base_first then first else second, if base_first then second else first
+		world:add(derived, pair(utils.is_a, base))
+		local removed = 0
+		world:removed(base, function()
+			removed += 1
+		end)
+		local e = world:entity()
+		world:set(e, derived, 1)
+		world:delete(e)
+		eq(removed, 1, `base first: {base_first}`)
+	end
+end)
+
+test("bug/observer-ignores-pairs-of-a-plain-id", function()
+	local world = jecs.world()
+	local A, T = world:component(), world:entity()
+	local calls = 0
+	utils.observer(world:query(A), function()
+		calls += 1
+	end)
+	local changed = utils.query_changed(world:query(A))
+	local e = world:entity()
+	world:set(e, A, 1)
+	eq(calls, 1)
+	eq(#collect_all(changed.iter()), 1)
+	world:set(e, pair(A, T), 2)
+	world:set(e, pair(A, T), 3)
+	eq(calls, 1)
+	eq(#collect_all(changed.iter()), 0)
+end)
+
+test("bug/collect-old-iterator-takes-no-later-events", function()
+	local fire
+	local events = utils.collect(function(listener)
+		fire = listener
+	end)
+	fire("a")
+	fire("b")
+	local old, other = events.iter(), events.iter()
+	eq(select(2, other()), "a")
+	eq(select(2, other()), "b")
+	fire("c")
+	eq(old(), nil)
+	fire("d")
+	eq(old(), nil)
+	local list = {}
+	for _, value in events do
+		table.insert(list, value)
+	end
+	deepEq(list, { "c", "d" })
+end)
+
+test("memory/collect-queue-that-never-empties", function()
+	local fire
+	local events = utils.collect(function(listener)
+		fire = listener
+	end)
+	-- one collection can leave older garbage behind, the lowest of several is the live size
+	local function heap()
+		local lowest = math.huge
+		for _ = 1, 5 do
+			H.collect()
+			lowest = math.min(lowest, gcinfo())
+		end
+		return lowest
+	end
+	local next_event = 1
+	fire(0)
+	local before = heap()
+	for i = 1, 200000 do
+		fire(i)
+		local _, value = events.iter()()
+		eq(value, next_event - 1)
+		next_event += 1
+	end
+	local grown = heap() - before
+	eq(grown < 1024, true, `grew {grown} KiB`)
+end)
+
+test("bug/filters-are-fixed-when-attached", function()
+	local world = jecs.world()
+	local A, B = world:component(), world:entity()
+	local query = world:query(A)
+	local log, monitor = monitored(query)
+	query:without(B)
+	local e = world:entity()
+	world:set(e, A, 1)
+	world:add(e, B)
+	eq(take(log), "+")
+	local other = world:entity()
+	world:add(other, B)
+	world:set(other, A, 1)
+	eq(take(log), "+")
+	monitor.disconnect()
+end)
+
+test("bug/no-callbacks-after-disconnect", function()
+	local world = jecs.world()
+	local A = world:component()
+	local late = 0
+	local monitor, observer
+	world:added(A, function()
+		monitor.disconnect()
+		observer.disconnect()
+	end)
+	observer = utils.observer(world:query(A), function()
+		late += 1
+	end)
+	monitor = utils.monitor(world:query(A)).added(function()
+		late += 1
+	end)
+	world:set(world:entity(), A, 1)
+	eq(late, 0)
+end)
+
+test("memory/disconnected-handles-release-callbacks", function()
+	local world = jecs.world()
+	local A = world:component()
+	local held = {}
+	local weak = setmetatable({}, { __mode = "v" })
+	do
+		local payload_a, payload_b = { "observer" }, { "monitor" }
+		weak[1], weak[2] = payload_a, payload_b
+		held[1] = utils.observer(world:query(A), function()
+			return payload_a
+		end)
+		held[2] = utils.monitor(world:query(A)).added(function()
+			return payload_b
+		end)
+		held[1].disconnect()
+		held[2].disconnect()
+	end
+	H.collect()
+	eq(weak[1], nil, "observer")
+	eq(weak[2], nil, "monitor")
+end)
+
+test("bug/ref-without-a-key-cleans-up", function()
+	local world = jecs.world()
+	utils.world(world)
+	local made
+	throws(function()
+		utils.ref(nil, function(entity)
+			made = entity
+			error("boom")
+		end)
+	end, "boom")
+	eq(world:contains(made), false)
+	-- the world can change while the initializer runs
+	local other = jecs.world()
+	throws(function()
+		utils.ref("moved", function(entity)
+			made = entity
+			utils.world(other)
+			error("boom")
+		end)
+	end, "boom")
+	eq(world:contains(made), false)
+end)
+
+test("memory/ref-forgets-keys-of-dead-entities", function()
+	local world = jecs.world()
+	utils.world(world)
+	local weak = setmetatable({}, { __mode = "k" })
+	do
+		local key = {}
+		weak[key] = true
+		world:delete(utils.ref(key))
+		eq(utils.ref.find(key), nil)
+	end
+	H.collect()
+	eq(next(weak), nil)
+end)
+
+test("bug/query-first-returns-nil-not-nothing", function()
+	local world = jecs.world()
+	local A = world:component()
+	eq(select("#", utils.query_first(world:query(A))), 1)
+	eq(select("#", utils.query_first(world:query())), 1)
+	local changed = utils.query_changed(world:query(A))
+	eq(changed.iter()(), nil)
+	local monitor = utils.query_monitor(world:query(A))
+	eq(monitor.added()(), nil)
+	eq(monitor.removed()(), nil)
+end)
+
+test("bug/collect-queue-grows-and-wraps", function()
+	local fire
+	local events = utils.collect(function(listener)
+		fire = listener
+	end)
+	local sent, received = 0, 0
+	for round = 1, 200 do
+		for _ = 1, round % 41 do
+			sent += 1
+			fire(sent)
+		end
+		local pull = events.iter()
+		for _ = 1, round % 17 do
+			local _, value = pull()
+			if value == nil then
+				break
+			end
+			received += 1
+			eq(value, received)
+		end
+	end
+	for _, value in events do
+		received += 1
+		eq(value, received)
+	end
+	eq(received, sent)
+end)
+
+test("queries/first-keeps-the-width", function()
+	local world = jecs.world()
+	local ids = {}
+	for i = 1, 6 do
+		ids[i] = if i % 2 == 0 then world:entity() else world:component()
+	end
+	local e = world:entity()
+	for i, id in ids do
+		if i % 2 == 0 then
+			world:add(e, id)
+		else
+			world:set(e, id, i)
+		end
+	end
+	for width = 0, 6 do
+		local query = if width == 0
+			then world:query():with(ids[1])
+			else world:query(table.unpack(ids, 1, width))
+		local seen
+		local function accept(...)
+			seen = table.pack(...)
+			return true
+		end
+		local result = table.pack(utils.query_first(query, accept))
+		eq(seen.n, width + 1, `predicate, width {width}`)
+		eq(result.n, width + 1, `result, width {width}`)
+		for i = 1, width do
+			eq(result[i + 1], if i % 2 == 0 then nil else i)
+		end
+		eq(result[1], e)
+		eq(select("#", utils.query_first(query, function()
+			return false
+		end)), 1)
+	end
+end)
+
+test("queries/entities-over-many-archetypes", function()
+	local world = jecs.world()
+	local A = world:component()
+	local made = {}
+	for i = 1, 30 do
+		local tag = world:entity()
+		for _ = 1, i % 3 do
+			local e = world:entity()
+			world:set(e, A, i)
+			world:add(e, tag)
+			table.insert(made, e)
+		end
+	end
+	local got = utils.query_entities(world:query(A))
+	deepEq(sorted(got), sorted(made))
+end)
+
 H.finish("test/tests.json")

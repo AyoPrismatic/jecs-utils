@@ -107,6 +107,59 @@ H.bench(base, now, {
 		end,
 	},
 	{
+		"monitor setup x200, 2000 archetypes, 1 matches",
+		function(impl)
+			local w = world_with(impl, 1)
+			for _ = 1, 2000 do
+				w.world:add(w.world:entity(), w.world:entity())
+			end
+			return w
+		end,
+		function(impl, w)
+			for _ = 1, 200 do
+				impl.utils.monitor(w.world:query(w.A, w.B)).disconnect()
+			end
+		end,
+	},
+	{
+		"idle drains x20000",
+		function(impl)
+			local w = world_with(impl, 1)
+			w.changed = impl.utils.query_changed(w.world:query(w.A))
+			w.monitor = impl.utils.query_monitor(w.world:query(w.A))
+			return w
+		end,
+		function(_, w)
+			for _ = 1, 20000 do
+				for _ in w.changed.iter() do
+				end
+				for _ in w.monitor.added() do
+				end
+			end
+		end,
+	},
+	{
+		"query_entities x200 over 200 archetypes",
+		function(impl)
+			local w = world_with(impl, 0)
+			for _ = 1, 200 do
+				local tag = w.world:entity()
+				for _ = 1, 20 do
+					local e = w.world:entity()
+					w.world:set(e, w.A, 1)
+					w.world:add(e, tag)
+				end
+			end
+			return w
+		end,
+		function(impl, w)
+			local query = w.world:query(w.A):cached()
+			for _ = 1, 200 do
+				impl.utils.query_entities(query)
+			end
+		end,
+	},
+	{
 		"query_random x20000",
 		function(impl)
 			return world_with(impl, 1000)

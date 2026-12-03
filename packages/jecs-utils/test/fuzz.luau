@@ -272,7 +272,7 @@ return function(utils, jecs, MODE, SEEDS)
 					problem = problem or check()
 				end
 			end)
-			if not ok and not string.find(tostring(err), "on_remove must not", 1, true) then
+			if not ok then
 				problem = problem or `ERROR {err}`
 			end
 			if problem then

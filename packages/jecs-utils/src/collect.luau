@@ -15,7 +15,7 @@ type Subscribe<T...> = {
 	subscribe: (self: any, listener: (T...) -> ()) -> any,
 }
 
-type Callback<T...> = (listener: (T...) -> ()) -> any
+type Callback<T...> = (listener: (T...) -> ()) -> ...any
 
 type Cleanup = () -> ()
 
@@ -26,44 +26,53 @@ export type CollectIterator<T...> = typeof(setmetatable(
 		iter: () -> () -> (number, T...),
 		disconnect: () -> (),
 	},
-	{} :: { __iter: () -> (number, T...) }
+	{} :: { __iter: (any) -> () -> (number, T...) }
 ))
 
 local function collect<T...>(
 	event: Callback<T...> | Signal<T...> | SignalLower<T...> | SignalOn<T...> | Subscribe<T...> | RBXScriptSignal<T...>
 )
-	local storage = {}
-	local counts = {}
-	local first, last = 1, 0
+	-- a ring of the queued events, so that a queue which never gets empty stays as small as what is in it.
+	-- `taken` counts the events that have left, an iterator stops at the count that was queued when it was made
+	local storage, counts, capacity = table.create(16), table.create(16), 16
+	local head, size, taken = 1, 0, 0
+
+	local function grow()
+		local events, lengths = table.create(capacity * 2), table.create(capacity * 2)
+		table.move(storage, head, capacity, 1, events)
+		table.move(storage, 1, head - 1, capacity - head + 2, events)
+		table.move(counts, head, capacity, 1, lengths)
+		table.move(counts, 1, head - 1, capacity - head + 2, lengths)
+		storage, counts, head = events, lengths, 1
+		capacity *= 2
+	end
 
 	local function store(...)
-		last += 1
-		storage[last] = { ... }
-		counts[last] = select("#", ...)
+		if size == capacity then
+			grow()
+		end
+		local at = head + size
+		if at > capacity then
+			at -= capacity
+		end
+		storage[at] = { ... }
+		counts[at] = select("#", ...)
+		size += 1
 	end
 
 	local iter = function()
-		local n = last - first + 1
+		local stop = taken + size
 		return function()
-			if n <= 0 then
+			if taken >= stop then
 				return nil
 			end
-
-			local arguments = storage[first]
-			if not arguments then
-				return nil -- another iterator took it
-			end
-			local count = counts[first]
-			storage[first] = nil
-			if first == last then
-				-- otherwise the queue moves into the hash part of the table
-				first, last = 1, 0
-			else
-				first += 1
-			end
-
-			n -= 1
-			return n + 1, table.unpack(arguments, 1, count)
+			local arguments, count = storage[head], counts[head]
+			storage[head] = nil
+			head = if head == capacity then 1 else head + 1
+			size -= 1
+			local index = stop - taken
+			taken += 1
+			return index, table.unpack(arguments, 1, count)
 		end
 	end
 

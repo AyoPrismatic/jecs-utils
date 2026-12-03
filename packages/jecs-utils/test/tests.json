@@ -1,5 +1,5 @@
 {
-	"passed": 41,
+	"passed": 55,
 	"failed": 0,
 	"known_failures": 0,
 	"tests": [
@@ -43,6 +43,20 @@
 		{"id": "bug/queries-without-terms", "status": "pass"},
 		{"id": "bug/collect-iterators-share-the-queue", "status": "pass"},
 		{"id": "bug/ref-keys-and-dead-entities", "status": "pass"},
-		{"id": "bug/is-a-rules", "status": "pass"}
+		{"id": "bug/is-a-rules", "status": "pass"},
+		{"id": "bug/is-a-cycles", "status": "pass"},
+		{"id": "bug/is-a-delete-removes-the-base-once", "status": "pass"},
+		{"id": "bug/observer-ignores-pairs-of-a-plain-id", "status": "pass"},
+		{"id": "bug/collect-old-iterator-takes-no-later-events", "status": "pass"},
+		{"id": "memory/collect-queue-that-never-empties", "status": "pass"},
+		{"id": "bug/filters-are-fixed-when-attached", "status": "pass"},
+		{"id": "bug/no-callbacks-after-disconnect", "status": "pass"},
+		{"id": "memory/disconnected-handles-release-callbacks", "status": "pass"},
+		{"id": "bug/ref-without-a-key-cleans-up", "status": "pass"},
+		{"id": "memory/ref-forgets-keys-of-dead-entities", "status": "pass"},
+		{"id": "bug/query-first-returns-nil-not-nothing", "status": "pass"},
+		{"id": "bug/collect-queue-grows-and-wraps", "status": "pass"},
+		{"id": "queries/first-keeps-the-width", "status": "pass"},
+		{"id": "queries/entities-over-many-archetypes", "status": "pass"}
 	]
 }

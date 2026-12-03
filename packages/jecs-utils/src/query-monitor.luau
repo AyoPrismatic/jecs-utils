@@ -1,6 +1,10 @@
 local jecs = require(script.Parent.Parent.jecs)
 local observers = require(script.Parent.observers)
 
+local function nothing(): jecs.Entity
+	return nil :: any
+end
+
 --- Creates iterators tracking entities that entered or left a query's match.
 --- @param query: the query to monitor
 --- @return { added: an iterator with entities that started matching, removed: an iterator with entities that stopped matching }
@@ -56,8 +60,11 @@ local function query_monitor(query: jecs.Query<any>)
 	local function added_iter()
 		local now_queue = added_queue
 		local row = #now_queue
+		if row == 0 then
+			return nothing
+		end
 		added_queue = {}
-		added_indexes = {}
+		table.clear(added_indexes)
 		return function(): jecs.Entity
 			if row == 0 then
 				return nil :: any
@@ -71,8 +78,11 @@ local function query_monitor(query: jecs.Query<any>)
 	local function removed_iter()
 		local now_queue = removed_queue
 		local row = #now_queue
+		if row == 0 then
+			return nothing
+		end
 		removed_queue = {}
-		removed_indexes = {}
+		table.clear(removed_indexes)
 		return function(): jecs.Entity
 			if row == 0 then
 				return nil :: any

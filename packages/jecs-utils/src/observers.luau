@@ -27,14 +27,42 @@ local ENTITY_MASK = jecs.ECS_ENTITY_MASK
 local IS_PAIR, PAIR_FIRST, PAIR_SECOND = jecs.IS_PAIR, jecs.ECS_PAIR_FIRST, jecs.ECS_PAIR_SECOND
 local Wildcard = jecs.Wildcard
 
+--- The filters of a query as they are now. Changing the query later does not change what is watched.
+local function snapshot(query: any): any
+	local ids = table.clone(query.ids)
+	return {
+		world = query.world,
+		ids = ids,
+		filter_with = table.clone(query.filter_with or ids),
+		filter_without = table.clone(query.filter_without or {}),
+	}
+end
+
+local function nothing() end
+
 --- Returns the ids of the archetypes which match. Queries remember the archetypes of their first use, so this
---- looks at all of them.
-local function get_matching_archetypes(world: jecs.World, query: jecs.Query<...any>)
+--- looks at those that have the rarest of the components now.
+local function get_matching_archetypes(world: jecs.World, query: any)
 	local archetypes: { [any]: true } = {}
 
-	for id, archetype in world.archetypes :: any do
-		if jecs.query_match(query :: any, archetype) then
-			archetypes[id] = true
+	local component_index = world.component_index :: any
+	local rarest: any
+	for _, term in query.filter_with do
+		local record = component_index[term]
+		if not record then
+			rarest = nil
+			break
+		elseif not rarest or record.size < rarest.size then
+			rarest = record
+		end
+	end
+
+	if rarest then
+		local all = world.archetypes :: any
+		for id in rarest.records do
+			if jecs.query_match(query, all[id]) then
+				archetypes[id] = true
+			end
 		end
 	end
 
@@ -71,13 +99,20 @@ local function each_component(world: jecs.World, term: Id, connect: (component: 
 		end
 	end
 
-	for _, archetype in table.clone(world.archetypes :: any) do
-		if archetype.columns_map[term] then
-			visit(archetype)
+	-- first, connecting can already make an archetype
+	local disconnect = common.observe_archetypes(world, { filter_with = { term } } :: any, visit, nothing)
+
+	local record = (world.component_index :: any)[term]
+	if record then
+		for id in table.clone(record.records) do
+			local archetype = (world.archetypes :: any)[id]
+			if archetype then
+				visit(archetype)
+			end
 		end
 	end
 
-	return common.observe_archetypes(world, { filter_with = { term } } :: any, visit, function() end)
+	return disconnect
 end
 
 local function is_wildcard(term: Id): boolean
@@ -211,29 +246,32 @@ local function removals(world: jecs.World, with: { Id }, without: { Id })
 	return remove, forget
 end
 
-local function nothing() end
-
 local function observers_new<T...>(query: Query<T...>, callback: (jecs.Entity, boolean?) -> ()): Observer<T...>
-	local world = (query :: Query<T...> & { world: World }).world
+	local filters = snapshot(query)
+	local world: World = filters.world
 
-	local terms = query.ids
-	local with: { Id } = (query :: QueryInner).filter_with or terms
-	local without: { Id } = (query :: QueryInner).filter_without or {}
+	local terms: { Id } = filters.ids
+	local with: { Id } = filters.filter_with
+	local without: { Id } = filters.filter_without
 
 	if #with == 0 then -- jecs matches nothing
 		return { disconnect = nothing }
 	end
 
-	local archetypes, disconnect_archetypes = get_matching_archetypes(world, query)
+	local archetypes, disconnect_archetypes = get_matching_archetypes(world, filters)
 	local entity_index = world.entity_index
 	local sparse, dense = entity_index.sparse_array, entity_index.dense_array
+
+	-- nil after disconnect, a dispatch that is running still calls the listeners
+	local active: typeof(callback)? = callback
+	callback = nil :: any
 
 	local function emplaced(entity: jecs.Entity)
 		local r = sparse[entity % ENTITY_MASK]
 
 		-- another hook can have deleted it
-		if archetypes[r.archetype.id] and dense[r.dense] == entity then
-			callback(entity)
+		if active and archetypes[r.archetype.id] and dense[r.dense] == entity then
+			active(entity)
 		end
 	end
 
@@ -241,7 +279,8 @@ local function observers_new<T...>(query: Query<T...>, callback: (jecs.Entity, b
 
 	local function connect(terms: { Id }, signal: "added" | "changed")
 		for _, term in terms do
-			local listener: any = emplaced
+			-- the hooks of a component are also called for pairs with it
+			local listener: any
 			if IS_PAIR(term) and PAIR_FIRST(term) == Wildcard then
 				local target = PAIR_SECOND(term)
 				listener = function(entity, id)
@@ -249,7 +288,13 @@ local function observers_new<T...>(query: Query<T...>, callback: (jecs.Entity, b
 						emplaced(entity)
 					end
 				end
-			elseif IS_PAIR(term) and PAIR_SECOND(term) ~= Wildcard then
+			elseif IS_PAIR(term) and PAIR_SECOND(term) == Wildcard then
+				listener = function(entity, id)
+					if IS_PAIR(id) then
+						emplaced(entity)
+					end
+				end
+			else
 				listener = function(entity, id)
 					if id == term then
 						emplaced(entity)
@@ -285,8 +330,8 @@ local function observers_new<T...>(query: Query<T...>, callback: (jecs.Entity, b
 			if before == nil then
 				before = archetypes[sparse[entity % ENTITY_MASK].archetype.id]
 			end
-			if after and not before then
-				callback(entity, deleting)
+			if active and after and not before then
+				active(entity, deleting)
 			end
 		end
 
@@ -306,6 +351,8 @@ local function observers_new<T...>(query: Query<T...>, callback: (jecs.Entity, b
 	end
 
 	local function disconnect()
+		active = nil
+		table.clear(archetypes)
 		disconnect_archetypes()
 
 		for _, disconnect in cleanup do
@@ -322,9 +369,10 @@ local function observers_new<T...>(query: Query<T...>, callback: (jecs.Entity, b
 end
 
 local function monitors_new<T...>(query: Query<T...>): Monitor<T...>
-	local world = (query :: Query<T...> & { world: World }).world
-	local with: { Id } = (query :: QueryInner).filter_with or query.ids
-	local without: { Id } = (query :: QueryInner).filter_without or {}
+	local filters = snapshot(query)
+	local world: World = filters.world
+	local with: { Id } = filters.filter_with
+	local without: { Id } = filters.filter_without
 
 	local callback_added: ((jecs.Entity, boolean?) -> ())?
 	local callback_removed: ((jecs.Entity, boolean?) -> ())?
@@ -346,7 +394,7 @@ local function monitors_new<T...>(query: Query<T...>): Monitor<T...>
 		return monitor
 	end
 
-	local archetypes, disconnect_archetypes = get_matching_archetypes(world, query)
+	local archetypes, disconnect_archetypes = get_matching_archetypes(world, filters)
 	local entity_index = world.entity_index
 	local sparse, dense = entity_index.sparse_array, entity_index.dense_array
 
@@ -455,6 +503,10 @@ local function monitors_new<T...>(query: Query<T...>): Monitor<T...>
 	connect(without)
 
 	function monitor.disconnect()
+		-- a dispatch that is running still calls the listeners, and a held handle must not keep the callbacks
+		callback_added, callback_removed = nil, nil
+		table.clear(inside)
+		table.clear(archetypes)
 		disconnect_archetypes()
 		for _, disconnect in cleanup do
 			disconnect()

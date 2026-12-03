@@ -1,6 +1,10 @@
 local jecs = require(script.Parent.Parent.jecs)
 local observers = require(script.Parent.observers)
 
+local function nothing(): jecs.Entity
+	return nil :: any
+end
+
 --- Creates an iterator with all the entities where their entity components have changed.
 --- @param query: the query to get entities from
 --- @return iterator: an iterator with all the entities, can also manually iterate with .iter()
@@ -36,9 +40,12 @@ function query_changed(query: jecs.Query<any>)
 	local function iter()
 		local now_queue = iter_queue
 		local row = #now_queue
+		if row == 0 then
+			return nothing
+		end
 
 		iter_queue = {}
-		iter_indexes = {}
+		table.clear(iter_indexes)
 
 		return function(): jecs.Entity
 			if row == 0 then

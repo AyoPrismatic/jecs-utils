@@ -82,8 +82,9 @@ export function collect<T extends Array<unknown>>(
 export function interval(time: number): () => boolean;
 
 interface Ref {
-	(key: defined, initer?: (entity: Entity) => void): Entity;
-	get: (key: defined, initer?: (entity: Entity) => void) => Entity;
+	/** Without a key every call makes a new entity. */
+	(key: defined | undefined, initer?: (entity: Entity) => void): Entity;
+	get: (key: defined | undefined, initer?: (entity: Entity) => void) => Entity;
 	set: (key: defined, entity: Entity) => void;
 	find: (key: defined) => Entity | undefined;
 	delete: (key: defined) => void;
@@ -105,9 +106,23 @@ export function observer(query: Query<Id[]>, callback: (entity: Entity) => void)
 export function monitor(query: Query<Id[]>): Monitor;
 
 interface JecsUtils {
-	world: (world: World) => void;
+	query_first: typeof query_first;
+	query_count: typeof query_count;
+	query_entities: typeof query_entities;
+	query_random: typeof query_random;
+	query_changed: typeof query_changed;
+	query_monitor: typeof query_monitor;
+	collect: typeof collect;
+	interval: typeof interval;
+	ref: Ref;
+	observer: typeof observer;
+	monitor: typeof monitor;
+	is_a: Tag;
+	IsA: Tag;
+	world: typeof world;
 
-	__world: World;
+	/** Set by `world()`. */
+	__world: World | undefined;
 }
 export function world(world: World): void;
 
