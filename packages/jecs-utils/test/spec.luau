@@ -709,7 +709,7 @@ test("bug/ref-keys-and-dead-entities", function()
 	eq(ref.find("broken"), nil)
 end)
 
-known("bug/is-a-rules", "never end, and mix worlds", function()
+test("bug/is-a-rules", function()
 	local one, two = jecs.world(), jecs.world()
 	utils.world(one)
 	local is_a = utils.is_a

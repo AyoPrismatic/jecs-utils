@@ -1,7 +1,7 @@
 {
-	"passed": 40,
+	"passed": 41,
 	"failed": 0,
-	"known_failures": 1,
+	"known_failures": 0,
 	"tests": [
 		{"id": "queries/count-entities-first", "status": "pass"},
 		{"id": "queries/random", "status": "pass"},
@@ -43,6 +43,6 @@
 		{"id": "bug/queries-without-terms", "status": "pass"},
 		{"id": "bug/collect-iterators-share-the-queue", "status": "pass"},
 		{"id": "bug/ref-keys-and-dead-entities", "status": "pass"},
-		{"id": "bug/is-a-rules", "status": "known_failure", "note": "never end, and mix worlds"}
+		{"id": "bug/is-a-rules", "status": "pass"}
 	]
 }
