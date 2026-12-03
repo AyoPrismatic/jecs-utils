@@ -677,7 +677,7 @@ test("bug/collect-iterators-share-the-queue", function()
 	eq(disconnected, 1)
 end)
 
-known("bug/ref-keys-and-dead-entities", "false is no key, dead entities come back", function()
+test("bug/ref-keys-and-dead-entities", function()
 	local world = jecs.world()
 	utils.world(world)
 	local ref = utils.ref

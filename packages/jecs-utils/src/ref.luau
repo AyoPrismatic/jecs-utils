@@ -11,7 +11,7 @@ local set_world = (nil :: any) :: jecs.World
 --- @param initer: function to initialize the entity, this only gets called if the key doesn't reference an entity
 --- @return Entity: the entity referenced by the key or a new entity
 local function ref(key: any, initer: ((entity: jecs.Entity) -> ())?): jecs.Entity
-	if not key then
+	if key == nil then
 		local entity = set_world:entity()
 		if initer then
 			initer(entity)
@@ -20,14 +20,21 @@ local function ref(key: any, initer: ((entity: jecs.Entity) -> ())?): jecs.Entit
 	end
 
 	local entity = refs[key]
-	if not entity then
+	if not entity or not set_world:contains(entity) then
 		entity = set_world:entity()
+		-- first, the initializer can ask for the key too
+		refs[key] = entity
 
 		if initer then
-			initer(entity)
+			local ok, err = pcall(initer, entity)
+			if not ok then
+				if refs[key] == entity then
+					refs[key] = nil
+				end
+				set_world:delete(entity)
+				error(err, 0)
+			end
 		end
-
-		refs[key] = entity
 	end
 
 	return entity
@@ -42,12 +49,12 @@ end
 --- @param key: the key to search for
 --- @return entity: the entity referenced by the key
 local function find(key: any): jecs.Entity?
-	if not key then
+	if key == nil then
 		return nil
 	end
 	local entity = refs[key]
 
-	if not entity then
+	if not entity or (set_world and not set_world:contains(entity)) then
 		return nil
 	end
 
@@ -62,7 +69,7 @@ function set(key: any, entity: jecs.Entity)
 end
 
 function delete(key: any)
-	if not key then
+	if key == nil then
 		return
 	end
 	refs[key] = nil
