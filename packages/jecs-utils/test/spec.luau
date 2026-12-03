@@ -653,7 +653,7 @@ test("bug/queries-without-terms", function()
 	observer.disconnect()
 end)
 
-known("bug/collect-iterators-share-the-queue", "indexes nil", function()
+test("bug/collect-iterators-share-the-queue", function()
 	local fire, disconnected = nil, 0
 	local events = utils.collect(function(listener)
 		fire = listener

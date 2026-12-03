@@ -33,11 +33,13 @@ local function collect<T...>(
 	event: Callback<T...> | Signal<T...> | SignalLower<T...> | SignalOn<T...> | Subscribe<T...> | RBXScriptSignal<T...>
 )
 	local storage = {}
+	local counts = {}
 	local first, last = 1, 0
 
 	local function store(...)
 		last += 1
-		storage[last] = table.pack(...)
+		storage[last] = { ... }
+		counts[last] = select("#", ...)
 	end
 
 	local iter = function()
@@ -48,15 +50,31 @@ local function collect<T...>(
 			end
 
 			local arguments = storage[first]
+			if not arguments then
+				return nil -- another iterator took it
+			end
+			local count = counts[first]
 			storage[first] = nil
-			first += 1
+			if first == last then
+				-- otherwise the queue moves into the hash part of the table
+				first, last = 1, 0
+			else
+				first += 1
+			end
 
 			n -= 1
-			return n + 1, table.unpack(arguments, 1, arguments.n)
+			return n + 1, table.unpack(arguments, 1, count)
 		end
 	end
 
 	local disconnect
+
+	-- only the first call disconnects
+	local function take_disconnect()
+		local handle = disconnect
+		disconnect = nil
+		return handle
+	end
 
 	if type(event) == "function" then
 		disconnect = event(store)
@@ -77,6 +95,7 @@ local function collect<T...>(
 	end
 
 	local function disconnect_fn()
+		local disconnect = take_disconnect()
 		if not disconnect then
 			return
 		end
