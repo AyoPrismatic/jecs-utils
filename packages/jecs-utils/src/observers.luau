@@ -23,11 +23,19 @@ export type Monitor<T...> = {
 
 type QueryInner = jecs.Query<...any> & jecs.QueryInner
 
-local function get_matching_archetypes(world: jecs.World, query: jecs.Query<...any>)
-	local archetypes = {}
+local ENTITY_MASK = jecs.ECS_ENTITY_MASK
+local IS_PAIR, PAIR_FIRST, PAIR_SECOND = jecs.IS_PAIR, jecs.ECS_PAIR_FIRST, jecs.ECS_PAIR_SECOND
+local Wildcard = jecs.Wildcard
 
-	for _, archetype in query:archetypes() do
-		archetypes[archetype.id] = true
+--- Returns the ids of the archetypes which match. Queries remember the archetypes of their first use, so this
+--- looks at all of them.
+local function get_matching_archetypes(world: jecs.World, query: jecs.Query<...any>)
+	local archetypes: { [any]: true } = {}
+
+	for id, archetype in world.archetypes :: any do
+		if jecs.query_match(query :: any, archetype) then
+			archetypes[id] = true
+		end
 	end
 
 	local function on_create_callback(archetype: jecs.Archetype)
@@ -42,137 +50,258 @@ local function get_matching_archetypes(world: jecs.World, query: jecs.Query<...a
 	return archetypes, disconnect
 end
 
---- Tells if an entity enters or leaves the archetypes, from the hooks of the terms.
+--- Calls connect with the components whose hooks are called for a term. For pair(Wildcard, target) these are all
+--- relations that are used with the target, now or later.
+local function each_component(world: jecs.World, term: Id, connect: (component: Entity) -> ()): (() -> ())?
+	if not IS_PAIR(term) then
+		connect(term :: any)
+		return nil
+	elseif PAIR_FIRST(term) ~= Wildcard then
+		-- with its generation, hooks of a recycled relation belong to that
+		connect(jecs.pair_first(world, term :: any) :: any)
+		return nil
+	end
+
+	local target = PAIR_SECOND(term)
+	local function visit(archetype: jecs.Archetype)
+		for _, id in archetype.types do
+			if IS_PAIR(id) and PAIR_SECOND(id) == target then
+				connect(jecs.pair_first(world, id :: any) :: any)
+			end
+		end
+	end
+
+	for _, archetype in table.clone(world.archetypes :: any) do
+		if archetype.columns_map[term] then
+			visit(archetype)
+		end
+	end
+
+	return common.observe_archetypes(world, { filter_with = { term } } :: any, visit, function() end)
+end
+
+local function is_wildcard(term: Id): boolean
+	return IS_PAIR(term) and (PAIR_FIRST(term) == Wildcard or PAIR_SECOND(term) == Wildcard)
+end
+
+--- Tells if an entity matches a query without the ids that are being removed from it.
 --- world:clear() and world:delete() call the remove hooks of all components one after the other, and only
 --- move the entity afterwards. Until then its archetype still says that it has the removed components.
-local function transitions(world: jecs.World, archetypes: { [any]: true })
-	-- the entity whose remove hooks ran last, its archetype then, and the one without the removed components
-	local leaving: jecs.Entity?
-	local leaving_src: jecs.Archetype?
-	local leaving_dst: jecs.Archetype?
+local function removals(world: jecs.World, with: { Id }, without: { Id })
+	local sparse = world.entity_index.sparse_array
+	-- the entity of the last removal, its archetype then, and the id or ids that were removed from it since
+	local last: Entity?, last_source: jecs.Archetype?, last_ids: (Id | { Id })?
+	-- the same for entities whose removal was interrupted by another one
+	local paused: { [Entity]: { source: jecs.Archetype, ids: Id | { Id } } } = {}
+	local count, limit = 0, 64
 
-	-- the last add: a bulk insert calls the hook of every component with the same two archetypes
-	local added: jecs.Entity?
-	local added_src: jecs.Archetype?
-	local added_dst: jecs.Archetype?
+	-- if entities of an archetype match without one of its ids
+	local without_one: { [jecs.Archetype]: { [Id]: boolean } } = setmetatable({}, { __mode = "k" }) :: any
 
-	local function on_added(entity: jecs.Entity, src: jecs.Archetype): (boolean, boolean)
-		leaving = nil
-
-		local r = jecs.record(world, entity)
-		local dst = r and r.archetype
-		if not dst then
-			return false, false
+	local function has(archetype: jecs.Archetype, ids: { Id }, term: Id): boolean
+		if not archetype.columns_map[term] then
+			return false
+		elseif not is_wildcard(term) then
+			return table.find(ids, term) == nil
 		end
 
-		if added == entity and added_src == src and added_dst == dst then
-			return false, false
+		local first, second = PAIR_FIRST(term), PAIR_SECOND(term)
+		for _, id in archetype.types do
+			if
+				IS_PAIR(id)
+				and (first == Wildcard or PAIR_FIRST(id) == first)
+				and (second == Wildcard or PAIR_SECOND(id) == second)
+				and not table.find(ids, id)
+			then
+				return true
+			end
 		end
-		added, added_src, added_dst = entity, src, dst
-
-		return archetypes[src.id] == true, archetypes[dst.id] == true
+		return false
 	end
 
-	local function on_removed(entity: jecs.Entity, id: jecs.Id<any>, deleting: boolean?): (boolean, boolean)
-		added = nil
-
-		local r = jecs.record(world, entity)
-		local src = r and r.archetype
-		if not src then
-			return true, false
+	local function matches(archetype: jecs.Archetype, ids: { Id }): boolean
+		for _, term in with do
+			if not has(archetype, ids, term) then
+				return false
+			end
 		end
-
-		if leaving ~= entity or leaving_src ~= src then
-			leaving, leaving_src, leaving_dst = entity, src, src
+		for _, term in without do
+			if has(archetype, ids, term) then
+				return false
+			end
 		end
-
-		local before = leaving_dst :: jecs.Archetype
-		local after = if deleting then world.ROOT_ARCHETYPE else jecs.archetype_traverse_remove(world, id, before)
-		leaving_dst = after
-
-		-- a deleted entity is nowhere, also if a query matches the root archetype
-		return archetypes[before.id] == true and (not deleting or before ~= world.ROOT_ARCHETYPE),
-			not deleting and archetypes[after.id] == true
+		return true
 	end
 
-	return on_added, on_removed
+	local function pause()
+		local entity = last :: Entity
+		local r = sparse[entity % ENTITY_MASK]
+		if not r or r.archetype ~= last_source then
+			return -- its removal is over
+		end
+
+		if count >= limit then
+			for other, state in paused do
+				local record = sparse[other % ENTITY_MASK]
+				if not record or record.archetype ~= state.source then
+					paused[other] = nil
+					count -= 1
+				end
+			end
+			limit = math.max(64, count * 2)
+		end
+		paused[entity] = { source = last_source :: any, ids = last_ids :: any }
+		count += 1
+	end
+
+	local function forget(entity: Entity)
+		if last == entity then
+			last = nil
+		elseif count > 0 and paused[entity] then
+			paused[entity] = nil
+			count -= 1
+		end
+	end
+
+	--- Returns if it matches after the removal of this id, and if it did before in an unfinished clear()
+	local function remove(entity: Entity, id: Id): (boolean, boolean?)
+		local archetype = sparse[entity % ENTITY_MASK].archetype
+
+		if last ~= entity then
+			if last then
+				pause()
+			end
+			last, last_source = entity, nil
+
+			local state = if count > 0 then paused[entity] else nil
+			if state then
+				last_source, last_ids = state.source, state.ids
+				paused[entity] = nil
+				count -= 1
+			end
+		end
+
+		if last_source == archetype then
+			local ids = last_ids :: any
+			if type(ids) ~= "table" then
+				ids = { ids }
+				last_ids = ids
+			end
+
+			local before = matches(archetype, ids)
+			table.insert(ids, id)
+			return matches(archetype, ids), before
+		end
+
+		last_source, last_ids = archetype, id
+
+		local results = without_one[archetype]
+		if not results then
+			results = {}
+			without_one[archetype] = results
+		end
+		local after = results[id]
+		if after == nil then
+			after = matches(archetype, { id })
+			results[id] = after
+		end
+		return after, nil
+	end
+
+	return remove, forget
 end
+
+local function nothing() end
 
 local function observers_new<T...>(query: Query<T...>, callback: (jecs.Entity, boolean?) -> ()): Observer<T...>
 	local world = (query :: Query<T...> & { world: World }).world
-	callback = callback
 
 	local terms = query.ids
-	local with: { jecs.Entity } = (query :: QueryInner).filter_with
+	local with: { Id } = (query :: QueryInner).filter_with or terms
+	local without: { Id } = (query :: QueryInner).filter_without or {}
+
+	if #with == 0 then -- jecs matches nothing
+		return { disconnect = nothing }
+	end
 
 	local archetypes, disconnect_archetypes = get_matching_archetypes(world, query)
+	local entity_index = world.entity_index
+	local sparse, dense = entity_index.sparse_array, entity_index.dense_array
 
-	local function emplaced<a>(entity: jecs.Entity)
-		local r = jecs.record(world, entity)
-		local archetype = r.archetype
+	local function emplaced(entity: jecs.Entity)
+		local r = sparse[entity % ENTITY_MASK]
 
-		if archetypes[archetype.id] then
+		-- another hook can have deleted it
+		if archetypes[r.archetype.id] and dense[r.dense] == entity then
 			callback(entity)
 		end
 	end
 
 	local cleanup = {}
 
-	for _, term in terms do
-		if jecs.IS_PAIR(term) then
-			local rel = jecs.ECS_PAIR_FIRST(term)
-			local tgt = jecs.ECS_PAIR_SECOND(term)
-			local wc = tgt == jecs.Wildcard
-
-			local onchanged = world:changed(rel, function(entity, id)
-				if wc then
-					emplaced(entity)
-				elseif id == term then
-					emplaced(entity)
-				end
-			end)
-			table.insert(cleanup, onchanged)
-		else
-			local onchanged = world:changed(term, emplaced)
-			table.insert(cleanup, onchanged)
-		end
-	end
-
-	if with then
-		for _, term in with do
-			if jecs.IS_PAIR(term) then
-				local rel = jecs.ECS_PAIR_FIRST(term)
-				local tgt = jecs.ECS_PAIR_SECOND(term)
-				local wc = tgt == jecs.Wildcard
-
-				local onadded = world:added(rel, function(entity, id)
-					if wc then
-						emplaced(entity)
-					elseif id == term then
+	local function connect(terms: { Id }, signal: "added" | "changed")
+		for _, term in terms do
+			local listener: any = emplaced
+			if IS_PAIR(term) and PAIR_FIRST(term) == Wildcard then
+				local target = PAIR_SECOND(term)
+				listener = function(entity, id)
+					if IS_PAIR(id) and PAIR_SECOND(id) == target then
 						emplaced(entity)
 					end
-				end)
-				table.insert(cleanup, onadded)
-			else
-				local onadded = world:added(term, emplaced)
-				table.insert(cleanup, onadded)
+				end
+			elseif IS_PAIR(term) and PAIR_SECOND(term) ~= Wildcard then
+				listener = function(entity, id)
+					if id == term then
+						emplaced(entity)
+					end
+				end
+			end
+
+			local connected = {}
+			local disconnect = each_component(world, term, function(component)
+				if not connected[component] then
+					connected[component] = true
+					table.insert(cleanup, (world :: any)[signal](world, component, listener))
+				end
+			end)
+			if disconnect then
+				table.insert(cleanup, disconnect)
 			end
 		end
 	end
 
-	local without: { jecs.Id<any> } = (query :: QueryInner).filter_without
-	if without then
-		local _, on_removed = transitions(world, archetypes)
+	connect(terms, "changed")
+	connect(with, "added")
+
+	if #without > 0 then
+		local remove, forget = removals(world, with, without)
 
 		local function removed(entity, id, deleting)
-			local was, is = on_removed(entity, id, deleting)
-			if is and not was then
+			if deleting then
+				forget(entity)
+				return
+			end
+			local after, before = remove(entity, id)
+			if before == nil then
+				before = archetypes[sparse[entity % ENTITY_MASK].archetype.id]
+			end
+			if after and not before then
 				callback(entity, deleting)
 			end
 		end
 
+		local connected = {}
 		for _, term in without do
-			table.insert(cleanup, world:removed(if jecs.IS_PAIR(term) then jecs.ECS_PAIR_FIRST(term) else term, removed))
+			local disconnect = each_component(world, term, function(component)
+				if not connected[component] then
+					connected[component] = true
+					table.insert(cleanup, world:removed(component, removed))
+					table.insert(cleanup, world:added(component, forget))
+				end
+			end)
+			if disconnect then
+				table.insert(cleanup, disconnect)
+			end
 		end
 	end
 
@@ -182,6 +311,7 @@ local function observers_new<T...>(query: Query<T...>, callback: (jecs.Entity, b
 		for _, disconnect in cleanup do
 			disconnect()
 		end
+		table.clear(cleanup)
 	end
 
 	local observer = {
@@ -193,79 +323,144 @@ end
 
 local function monitors_new<T...>(query: Query<T...>): Monitor<T...>
 	local world = (query :: Query<T...> & { world: World }).world
-	local archetypes, disconnect_archetypes = get_matching_archetypes(world, query)
-	local terms: { jecs.Entity } = (query :: QueryInner).filter_with or query.ids
+	local with: { Id } = (query :: QueryInner).filter_with or query.ids
+	local without: { Id } = (query :: QueryInner).filter_without or {}
 
 	local callback_added: ((jecs.Entity, boolean?) -> ())?
 	local callback_removed: ((jecs.Entity, boolean?) -> ())?
 
-	local on_added, on_removed = transitions(world, archetypes)
+	local monitor = {} :: Monitor<T...>
 
-	local function report(entity: jecs.Entity, was: boolean, is: boolean, deleting: boolean?)
-		if was == is then
-			return
-		end
-		local callback = if is then callback_added else callback_removed
-		if callback then
-			callback(entity, deleting)
+	function monitor.added(callback)
+		callback_added = callback
+		return monitor
+	end
+
+	function monitor.removed(callback)
+		callback_removed = callback
+		return monitor
+	end
+
+	if #with == 0 then -- jecs matches nothing
+		monitor.disconnect = nothing
+		return monitor
+	end
+
+	local archetypes, disconnect_archetypes = get_matching_archetypes(world, query)
+	local entity_index = world.entity_index
+	local sparse, dense = entity_index.sparse_array, entity_index.dense_array
+
+	-- the entities that were reported last as added. the archetypes alone don't tell, other hooks can change an
+	-- entity again before this one is called
+	local inside: { [Entity]: true } = {}
+	for id in archetypes do
+		for _, entity in (world.archetypes :: any)[id].entities do
+			inside[entity] = true
 		end
 	end
 
-	local function added(entity, _, _, src)
-		local was, is = on_added(entity, src)
-		report(entity, was, is)
+	local function enter(entity: Entity)
+		if not inside[entity] then
+			inside[entity] = true
+			if callback_added then
+				callback_added(entity)
+			end
+		end
 	end
 
-	local function removed(entity, id, deleting)
-		local was, is = on_removed(entity, id, deleting)
-		report(entity, was, is, deleting)
+	local function leave(entity: Entity, deleting: boolean?)
+		if inside[entity] then
+			inside[entity] = nil
+			if callback_removed then
+				callback_removed(entity, deleting)
+			end
+		end
+	end
+
+	-- without exclusions and wildcards, an entity leaves with any of the terms
+	local needed: { [Id]: true }? = if #without == 0 then {} else nil
+	for _, term in with do
+		if is_wildcard(term) then
+			needed = nil
+		elseif needed then
+			needed[term] = true
+		end
+	end
+
+	local added: (entity: Entity) -> ()
+	local removed: (entity: Entity, id: Id, deleting: boolean?) -> ()
+
+	if needed then
+		function added(entity)
+			local r = sparse[entity % ENTITY_MASK]
+			if archetypes[r.archetype.id] and dense[r.dense] == entity then
+				enter(entity)
+			elseif inside[entity] then
+				leave(entity)
+			end
+		end
+
+		function removed(entity, id, deleting)
+			if needed[id] then
+				leave(entity, deleting)
+			end
+		end
+	else
+		local remove, forget = removals(world, with, without)
+
+		function added(entity)
+			forget(entity)
+			local r = sparse[entity % ENTITY_MASK]
+			if archetypes[r.archetype.id] and dense[r.dense] == entity then
+				enter(entity)
+			elseif inside[entity] then
+				leave(entity)
+			end
+		end
+
+		function removed(entity, id, deleting)
+			if deleting then
+				forget(entity)
+				leave(entity, deleting)
+				return
+			end
+
+			if remove(entity, id) then
+				enter(entity)
+			else
+				leave(entity)
+			end
+		end
 	end
 
 	local cleanup = {}
 	local connected = {}
 
-	local function connect(terms: { jecs.Id<any> })
+	local function connect(terms: { Id })
 		for _, term in terms do
-			local component = if jecs.IS_PAIR(term) then jecs.ECS_PAIR_FIRST(term) else term
-			if connected[component] then
-				continue
+			local disconnect = each_component(world, term, function(component)
+				if not connected[component] then
+					connected[component] = true
+					table.insert(cleanup, world:added(component, added :: any))
+					table.insert(cleanup, world:removed(component, removed :: any))
+				end
+			end)
+			if disconnect then
+				table.insert(cleanup, disconnect)
 			end
-			connected[component] = true
-			table.insert(cleanup, world:added(component, added))
-			table.insert(cleanup, world:removed(component, removed))
 		end
 	end
 
-	connect(terms)
+	connect(with)
+	connect(without)
 
-	local without: { jecs.Id<any> } = (query :: QueryInner).filter_without
-	if without then
-		connect(without)
-	end
-
-	local function disconnect()
+	function monitor.disconnect()
 		disconnect_archetypes()
 		for _, disconnect in cleanup do
 			disconnect()
 		end
+		table.clear(cleanup)
 	end
-
-	local monitor = {
-		disconnect = disconnect,
-	} :: Monitor<T...>
-
-	local function monitor_added(callback)
-		callback_added = callback
-		return monitor
-	end
-
-	local function monitor_removed(callback)
-		callback_removed = callback
-		return monitor
-	end
-
-	monitor.added = monitor_added
-	monitor.removed = monitor_removed
 
 	return monitor
 end

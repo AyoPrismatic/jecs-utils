@@ -421,4 +421,313 @@ test("monitor/query-without-ids", function()
 	monitor.disconnect()
 end)
 
+-- From the reviews (Opus 5.5, GPT 6.2 Sol) ---------------------------------------------------------
+
+local fuzz = require("./fuzz")
+for _, mode in { "plain", "excl", "bulk", "delete", "nested", "all" } do
+	test(`bug/monitor-fuzz-{mode}`, function()
+		local failures = fuzz(utils, jecs, mode, 60)
+		eq(#failures, 0, table.concat(failures, "\n"))
+	end)
+end
+
+-- "+" and "-" of a monitor, "|" by hand
+local function monitored(query)
+	local log = {}
+	local monitor = utils
+		.monitor(query)
+		.added(function()
+			table.insert(log, "+")
+		end)
+		.removed(function()
+			table.insert(log, "-")
+		end)
+	return log, monitor
+end
+local function take(log)
+	local copy = table.concat(log, " ")
+	table.clear(log)
+	return copy
+end
+
+test("bug/observer-sees-every-removal", function()
+	local world = jecs.world()
+	local A, T, count = world:component(), world:entity(), 0
+	utils.observer(world:query(A):without(T), function()
+		count += 1
+	end)
+	local e = world:entity()
+	world:set(e, A, 1)
+	for i = 1, 3 do
+		world:add(e, T)
+		if i == 2 then
+			world:cleanup()
+		end
+		world:remove(e, T)
+	end
+	eq(count, 4)
+end)
+
+test("bug/exclusive-pairs", function()
+	for _, case in
+		{
+			{ "- +", function(world, A, R)
+				return world:query(A):with(pair(R, Wildcard))
+			end },
+			{ "-", function(world, _, R, X)
+				return world:query(pair(R, X))
+			end },
+			{ "+", function(world, A, R, X)
+				return world:query(A):without(pair(R, X))
+			end },
+		}
+	do
+		local world = jecs.world()
+		local A, R, X, Y = world:component(), world:entity(), world:entity(), world:entity()
+		world:add(R, jecs.Exclusive)
+		local log = monitored(case[2](world, A, R, X))
+		local e = world:entity()
+		world:set(e, A, 1)
+		world:add(e, pair(R, X))
+		take(log)
+		world:add(e, pair(R, Y))
+		eq(take(log), case[1])
+	end
+end)
+
+test("bug/other-hooks-change-the-entity", function()
+	local world = jecs.world()
+	local A, B = world:component(), world:component()
+	world:added(A, function(e)
+		world:set(e, B, 1)
+	end)
+	local log = monitored(world:query(A, B))
+	world:set(world:entity(), A, 1)
+	eq(take(log), "+")
+
+	world = jecs.world()
+	A = world:component()
+	world:added(A, function(e)
+		world:remove(e, A)
+	end)
+	log = monitored(world:query(A))
+	world:set(world:entity(), A, 1)
+	eq(take(log), "")
+
+	world = jecs.world()
+	A = world:component()
+	local seen = 0
+	world:changed(A, function(e, _, value)
+		if value <= 0 then
+			world:delete(e)
+		end
+	end)
+	utils.observer(world:query(A), function()
+		seen += 1
+	end)
+	local e = world:entity()
+	world:set(e, A, 1)
+	world:set(e, A, 0)
+	eq(seen, 1)
+end)
+
+test("bug/removed-callback-deletes-another", function()
+	local world = jecs.world()
+	local A, B, log, child = world:component(), world:component(), {}, {}
+	utils.monitor(world:query(A, B)).removed(function(e)
+		table.insert(log, e)
+		if child[e] then
+			world:delete(child[e])
+		end
+	end)
+	local parent, kid = world:entity(), world:entity()
+	child[parent] = kid
+	for _, e in { parent, kid } do
+		world:set(e, A, 1)
+		world:set(e, B, 1)
+	end
+	world:delete(parent)
+	deepEq(log, { parent, kid })
+end)
+
+test("bug/deleted-relations", function()
+	local left = 0
+	for seed = 1, 40 do
+		local world, _, rand = world_with(seed)
+		local R, targets = world:entity(), {}
+		for i = 1, 5 do
+			targets[i] = world:entity()
+		end
+		local inside = 0
+		utils
+			.monitor(world:query(pair(R, Wildcard)))
+			.added(function()
+				inside += 1
+			end)
+			.removed(function()
+				inside -= 1
+			end)
+		for _ = 1, 10 do
+			local e = world:entity()
+			for _ = 1, rand(3) do
+				world:add(e, pair(R, targets[rand(5)]))
+			end
+		end
+		world:delete(R)
+		eq(inside, 0, `seed {seed}`)
+		for _, archetype in world.archetypes do
+			for _, id in archetype.types do
+				if jecs.IS_PAIR(id) and jecs.ECS_PAIR_FIRST(id) == R then
+					left += #archetype.entities
+				end
+			end
+		end
+	end
+	eq(left, 0)
+end)
+
+test("bug/recycled-relations", function()
+	local world = jecs.world()
+	world:delete(world:entity())
+	local R, X, own = world:entity(), world:entity(), 0
+	world:added(R, function()
+		own += 1
+	end)
+	local log = monitored(world:query(pair(R, X)))
+	local e = world:entity()
+	world:add(e, pair(R, X))
+	world:remove(e, pair(R, X))
+	eq(take(log), "+ -")
+	eq(own, 1)
+end)
+
+test("bug/wildcard-relations", function()
+	local world = jecs.world()
+	local R, S, X, Y = world:entity(), world:entity(), world:entity(), world:entity()
+	world:add(world:entity(), pair(S, X))
+	local seen = 0
+	local log, monitor = monitored(world:query(pair(Wildcard, X)))
+	utils.observer(world:query(pair(Wildcard, X)), function()
+		seen += 1
+	end)
+	local e = world:entity()
+	world:add(e, pair(R, X))
+	world:add(e, pair(R, Y))
+	world:add(e, pair(S, X))
+	world:remove(e, pair(R, X))
+	eq(take(log), "+")
+	world:remove(e, pair(S, X))
+	eq(take(log), "-")
+	eq(seen, 2)
+	monitor.disconnect()
+	monitor.disconnect()
+	world:add(e, pair(R, X))
+	eq(take(log), "")
+end)
+
+test("bug/queries-that-were-used-before", function()
+	local world = jecs.world()
+	local A, B = world:component(), world:component()
+	local query = world:query(A)
+	for _ in query do
+	end
+	local log = monitored(query)
+	local e = world:entity()
+	world:set(e, A, 1)
+	world:set(e, B, 1)
+	eq(take(log), "+")
+	local other = world:query(B)
+	utils.monitor(other)
+	world:set(world:entity(), B, 1)
+	eq(utils.query_count(other), 2)
+end)
+
+test("bug/queries-without-terms", function()
+	local world = jecs.world()
+	local T = world:entity()
+	local log, monitor = monitored(world:query():without(T))
+	local observer = utils.observer(world:query(), function() end)
+	world:add(world:entity(), T)
+	eq(take(log), "")
+	monitor.disconnect()
+	observer.disconnect()
+end)
+
+known("bug/collect-iterators-share-the-queue", "indexes nil", function()
+	local fire, disconnected = nil, 0
+	local events = utils.collect(function(listener)
+		fire = listener
+		return function()
+			disconnected += 1
+		end
+	end)
+	fire(1)
+	local one, two = events.iter(), events.iter()
+	eq(select(2, one()), 1)
+	eq(two(), nil)
+	fire(4)
+	fire(5)
+	local list = {}
+	for _, value in events do
+		table.insert(list, value)
+	end
+	deepEq(list, { 4, 5 })
+	events.disconnect()
+	events.disconnect()
+	eq(disconnected, 1)
+end)
+
+known("bug/ref-keys-and-dead-entities", "false is no key, dead entities come back", function()
+	local world = jecs.world()
+	utils.world(world)
+	local ref = utils.ref
+	local e = ref(false)
+	eq(ref(false), e)
+	eq(ref.find(false), e)
+	local named = ref("name")
+	world:delete(named)
+	eq(ref.find("name"), nil)
+	eq(world:contains(ref("name")), true)
+	local made = 0
+	local outer
+	outer = ref("again", function()
+		made += 1
+		if made == 1 then
+			eq(world:contains(ref("again")), true)
+		end
+	end)
+	eq(made, 1)
+	eq(ref("again"), outer)
+	local failed
+	throws(function()
+		ref("broken", function(entity)
+			failed = entity
+			error("boom")
+		end)
+	end, "boom")
+	eq(world:contains(failed), false)
+	eq(ref.find("broken"), nil)
+end)
+
+known("bug/is-a-rules", "never end, and mix worlds", function()
+	local one, two = jecs.world(), jecs.world()
+	utils.world(one)
+	local is_a = utils.is_a
+	local base, derived = one:component(), one:component()
+	utils.world(two)
+	one:add(derived, pair(is_a, base))
+	local e = one:entity()
+	one:set(e, derived, 5)
+	eq(one:get(e, base), 5)
+	one:add(one:entity(), pair(derived, one:entity()))
+	eq(utils.query_count(one:query(base)), 1, "pairs of the component are something else")
+	one:remove(e, derived)
+	one:remove(derived, pair(is_a, base))
+	one:set(e, derived, 6)
+	eq(one:has(e, base), false)
+	one:add(derived, pair(is_a, base))
+	one:set(e, derived, 7)
+	eq(one:get(e, base), 7)
+end)
+
 H.finish("test/tests.json")
