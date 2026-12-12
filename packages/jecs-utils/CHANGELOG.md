@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased (on `main`, not published to Wally)
+## ayoprismatic/jecs-utils 1.0.1 (unpublished)
+
+- `query_random` skips two scans for a single archetype. In offline Lune benchmarks, 20,000 cached draws took 20-21% less time than at `8c3041b`.
 
 From a second review (GPT 6.2 Sol). Not tested in Studio.
 

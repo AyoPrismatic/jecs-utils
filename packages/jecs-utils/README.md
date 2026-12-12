@@ -2,6 +2,8 @@
 > Its changes were made with AI assistance (Claude) and checked against an offline spec with the real jecs (`test/spec.luau`).
 > It is not affiliated with or endorsed by the upstream author. For the original package, use `pepeeltoro41/jecs-utils` on Wally.
 >
+> The repository is at 1.0.1 (unpublished). The Wally range below also accepts 1.0.0.
+>
 > ```toml
 > JecsUtils = "ayoprismatic/jecs-utils@^1.0.0"
 > ```
