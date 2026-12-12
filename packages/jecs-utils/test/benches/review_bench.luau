@@ -24,6 +24,14 @@ local function world_with(impl, n)
 end
 local function none() end
 
+local function collector(impl)
+	local fire
+	local events = impl.utils.collect(function(fn)
+		fire = fn
+	end)
+	return { fire = fire, events = events }
+end
+
 H.bench(base, now, {
 	{
 		"monitor with a tag: add and remove x20000",
@@ -91,18 +99,59 @@ H.bench(base, now, {
 	},
 	{
 		"collect 5000 events",
-		function(impl)
-			local fire
-			local events = impl.utils.collect(function(fn)
-				fire = fn
-			end)
-			return { fire = fire, events = events }
-		end,
+		collector,
 		function(_, state)
 			for i = 1, 5000 do
 				state.fire(i, "x")
 			end
 			for _ in state.events do
+			end
+		end,
+	},
+	{
+		"collect 5000 zero-argument events",
+		collector,
+		function(_, state)
+			for _ = 1, 5000 do
+				state.fire()
+			end
+			for _ in state.events do
+			end
+		end,
+	},
+	{
+		"collect 5000 single-argument events",
+		collector,
+		function(_, state)
+			for i = 1, 5000 do
+				state.fire(i)
+			end
+			for _ in state.events do
+			end
+		end,
+	},
+	{
+		"collect 5000 four-argument events",
+		collector,
+		function(_, state)
+			for i = 1, 5000 do
+				state.fire(i, nil, false, "x")
+			end
+			for _ in state.events do
+			end
+		end,
+	},
+	{
+		"collect 1000 small mixed batches",
+		collector,
+		function(_, state)
+			for i = 1, 1000 do
+				state.fire()
+				state.fire(i)
+				state.fire(i, nil)
+				state.fire(i, false, nil)
+				for _ in state.events do
+				end
 			end
 		end,
 	},

@@ -1,5 +1,5 @@
 {
-	"passed": 55,
+	"passed": 56,
 	"failed": 0,
 	"known_failures": 0,
 	"tests": [
@@ -56,6 +56,7 @@
 		{"id": "memory/ref-forgets-keys-of-dead-entities", "status": "pass"},
 		{"id": "bug/query-first-returns-nil-not-nothing", "status": "pass"},
 		{"id": "bug/collect-queue-grows-and-wraps", "status": "pass"},
+		{"id": "memory/collect-releases-taken-values", "status": "pass"},
 		{"id": "queries/first-keeps-the-width", "status": "pass"},
 		{"id": "queries/entities-over-many-archetypes", "status": "pass"}
 	]

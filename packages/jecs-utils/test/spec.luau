@@ -951,27 +951,85 @@ test("bug/collect-queue-grows-and-wraps", function()
 	local events = utils.collect(function(listener)
 		fire = listener
 	end)
-	local sent, received = 0, 0
+	-- Mix arities, nils and false across queue wraps.
+	local shapes = {
+		function() end,
+		function(v)
+			return v
+		end,
+		function()
+			return nil
+		end,
+		function(v)
+			return v, false
+		end,
+		function(v)
+			return nil, v
+		end,
+		function(v)
+			return v, nil
+		end,
+		function(v)
+			return nil, nil, v
+		end,
+		function(v)
+			return v, nil, false, nil
+		end,
+	}
+	local queued, sent, received = {}, 0, 0
+	local function check(got)
+		received += 1
+		local want = queued[received]
+		eq(got.n, want.n + 1, `event {received}: width`)
+		eq(got[1], sent - received + 1, `event {received}: index`)
+		for i = 1, want.n do
+			eq(got[i + 1], want[i], `event {received}: value {i}`)
+		end
+	end
 	for round = 1, 200 do
 		for _ = 1, round % 41 do
 			sent += 1
-			fire(sent)
+			queued[sent] = table.pack(shapes[sent % #shapes + 1]({ sent }))
+			fire(table.unpack(queued[sent], 1, queued[sent].n))
 		end
 		local pull = events.iter()
-		for _ = 1, round % 17 do
-			local _, value = pull()
-			if value == nil then
-				break
-			end
-			received += 1
-			eq(value, received)
+		for _ = 1, math.min(round % 17, sent - received) do
+			check(table.pack(pull()))
 		end
 	end
-	for _, value in events do
-		received += 1
-		eq(value, received)
+	local pull = events.iter()
+	while received < sent do
+		check(table.pack(pull()))
 	end
-	eq(received, sent)
+	local exhausted = table.pack(pull())
+	eq(exhausted.n, 1)
+	eq(exhausted[1], nil)
+end)
+
+test("memory/collect-releases-taken-values", function()
+	local fire
+	local events = utils.collect(function(listener)
+		fire = listener
+	end)
+	local weak = setmetatable({}, { __mode = "v" })
+	local function enqueue()
+		local a, b, c, d = {}, {}, {}, {}
+		weak[1], weak[2], weak[3], weak[4] = a, b, c, d
+		fire(a)
+		fire(b, c)
+		fire(nil, nil, d)
+	end
+	enqueue()
+	H.collect()
+	for i = 1, 4 do
+		eq(weak[i] ~= nil, true, `queued value {i}`)
+	end
+	for _ in events do
+	end
+	H.collect()
+	for i = 1, 4 do
+		eq(weak[i], nil, `value {i}`)
+	end
 end)
 
 test("queries/first-keeps-the-width", function()
