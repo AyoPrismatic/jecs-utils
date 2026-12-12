@@ -1,5 +1,5 @@
 {
-	"passed": 56,
+	"passed": 57,
 	"failed": 0,
 	"known_failures": 0,
 	"tests": [
@@ -58,6 +58,7 @@
 		{"id": "bug/collect-queue-grows-and-wraps", "status": "pass"},
 		{"id": "memory/collect-releases-taken-values", "status": "pass"},
 		{"id": "queries/first-keeps-the-width", "status": "pass"},
-		{"id": "queries/entities-over-many-archetypes", "status": "pass"}
+		{"id": "queries/entities-over-many-archetypes", "status": "pass"},
+		{"id": "queries/random-cached-row-and-draw-count", "status": "pass"}
 	]
 }

@@ -1085,4 +1085,43 @@ test("queries/entities-over-many-archetypes", function()
 	deepEq(sorted(got), sorted(made))
 end)
 
+test("queries/random-cached-row-and-draw-count", function()
+	local world = jecs.world()
+	local A, tag = world:component(), world:entity()
+	local query = world:query(A):cached()
+	local first = world:entity()
+	world:set(first, A, 1)
+	world:remove(first, A)
+	eq(#query:archetypes(), 1)
+	math.randomseed(42)
+	local nextDraw = math.random()
+	math.randomseed(42)
+	local empty = table.pack(utils.query_random(query))
+	eq(empty.n, 1)
+	eq(empty[1], nil)
+	eq(math.random(), nextDraw)
+
+	local function check()
+		local rows = utils.query_entities(query)
+		math.randomseed(42)
+		local expected = {}
+		for i = 1, 64 do
+			expected[i] = rows[math.random(1, #rows)]
+		end
+		math.randomseed(42)
+		for _, entity in expected do
+			local e, value = utils.query_random(query)
+			eq(e, entity)
+			eq(value, world:get(entity, A))
+		end
+	end
+	for i = 1, 10 do
+		world:set(world:entity(), A, i)
+	end
+	check()
+	world:set(first, A, 11)
+	world:add(first, tag)
+	check()
+end)
+
 H.finish("test/tests.json")

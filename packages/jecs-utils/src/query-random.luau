@@ -4,37 +4,39 @@ local jecs = require(script.Parent.Parent.jecs)
 --- @param query: the query to get a random entity from
 --- @return entity, T... : the random entity and its component values
 function query_random<T...>(query: jecs.Query<T...>): (jecs.Entity?, T...)
-	local size = 0
-
 	local archetypes = query:archetypes()
-
-	for _, archetype in archetypes do
-		size = size + #archetype.entities
-	end
-
-	if size == 0 then
-		return nil :: any
-	end
-
-	local random = math.random(1, size)
-	local target_row: number = nil :: any
 	local target_archetype: jecs.Archetype = nil :: any
-	local target: jecs.Entity = nil :: any
-
-	for _, archetype in archetypes do
-		local entities = archetype.entities
-		if random <= #entities then
-			target_archetype = archetype
-			target = entities[random]
-			target_row = random
-			break
+	local target_row: number = nil :: any
+	if #archetypes == 1 then
+		target_archetype = archetypes[1]
+		local size = #target_archetype.entities
+		if size == 0 then
+			return nil :: any
 		end
-		random -= #entities
-	end
+		target_row = math.random(1, size)
+	else
+		local size = 0
+		for _, archetype in archetypes do
+			size += #archetype.entities
+		end
+		if size == 0 then
+			return nil :: any
+		end
 
-	if not target_archetype then
-		return nil :: any
+		target_row = math.random(1, size)
+		for _, archetype in archetypes do
+			local count = #archetype.entities
+			if target_row <= count then
+				target_archetype = archetype
+				break
+			end
+			target_row -= count
+		end
+		if not target_archetype then
+			return nil :: any
+		end
 	end
+	local target = target_archetype.entities[target_row]
 
 	local A, B, C, D, E, F, G, H, I = unpack(query.ids)
 	local columns_map = target_archetype.columns_map

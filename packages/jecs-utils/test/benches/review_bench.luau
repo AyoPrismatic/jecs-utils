@@ -209,6 +209,25 @@ H.bench(base, now, {
 		end,
 	},
 	{
+		"query_random 32 archetypes x20000",
+		function(impl)
+			local w = world_with(impl, 1024)
+			for i = 1, 31 do
+				local tag = w.world:entity()
+				for j = 1, 32 do
+					w.world:add(w.entities[(i - 1) * 32 + j], tag)
+				end
+			end
+			return w
+		end,
+		function(impl, w)
+			local query = w.world:query(w.A, w.B):cached()
+			for _ = 1, 20000 do
+				impl.utils.query_random(query)
+			end
+		end,
+	},
+	{
 		"query_random x20000",
 		function(impl)
 			return world_with(impl, 1000)
